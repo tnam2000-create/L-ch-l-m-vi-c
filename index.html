@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+html_content = r'''<!DOCTYPE html>
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
@@ -12,6 +12,8 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <!-- SheetJS for uploading new Excel schedules -->
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <!-- Supabase: lưu lịch dùng chung trên đám mây -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <style>
     body {
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
@@ -19,7 +21,6 @@
       color: #0f172a;
       -webkit-tap-highlight-color: transparent;
     }
-    /* Hide scrollbar for horizontal filter pills */
     .no-scrollbar::-webkit-scrollbar {
       display: none;
     }
@@ -27,14 +28,13 @@
       -ms-overflow-style: none;
       scrollbar-width: none;
     }
-    /* Subtle timeline grid background */
     .timeline-track {
       background-image: linear-gradient(
         to right,
         rgba(148, 163, 184, 0.25) 1px,
         transparent 1px
       );
-      background-size: 22.222% 100%; /* 6 hours out of 27 hours total scale (00h to 27h) */
+      background-size: 22.222% 100%;
     }
     @keyframes pulseBorder {
       0%, 100% { box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.25); }
@@ -47,10 +47,10 @@
 </head>
 <body class="min-h-screen flex justify-center bg-slate-200/70">
 
-  <!-- Mobile-First App Shell (Max 480px on desktop, full width on mobile) -->
+  <!-- Mobile-First App Shell -->
   <div id="appShell" class="w-full max-w-[480px] min-h-screen bg-slate-50 shadow-xl flex flex-col relative pb-10">
 
-    <!-- Toast Notification Banner (No alert() used) -->
+    <!-- Toast Notification Banner -->
     <div id="toastBanner" class="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-[440px] hidden transition-all duration-300">
       <div id="toastContent" class="rounded-xl px-4 py-3 text-sm font-medium shadow-lg flex items-center justify-between gap-2 bg-slate-900 text-white">
         <span id="toastText">Thông báo</span>
@@ -61,19 +61,19 @@
     <!-- Top Brand Header -->
     <header class="bg-gradient-to-r from-slate-900 via-slate-800 to-blue-950 text-white px-4 pt-3.5 pb-3">
       <div class="flex items-center justify-between gap-2">
-        <div>
+        <div class="min-w-0">
           <div class="flex items-center gap-1.5">
             <span class="inline-block w-2 h-2 rounded-full bg-emerald-400"></span>
             <span id="deptLabel" class="text-[11px] font-semibold uppercase tracking-wider text-blue-200">BH-LN T2 - TASECO</span>
           </div>
-          <h1 id="monthTitle" class="text-base font-bold tracking-tight mt-0.5">Lịch Làm Việc Tháng 12/2026</h1>
+          <h1 id="monthTitle" class="text-base font-bold tracking-tight mt-0.5 truncate">Lịch Làm Việc Tháng 12/2026</h1>
         </div>
         <!-- Upload Excel Button -->
-        <label for="excelUpload" class="cursor-pointer inline-flex items-center gap-1.5 bg-white/10 hover:bg-white/20 active:scale-95 transition text-xs font-medium px-2.5 py-2 rounded-xl border border-white/15">
+        <label id="uploadBtnLabel" for="excelUpload" class="shrink-0 cursor-pointer inline-flex items-center gap-1.5 bg-white/10 hover:bg-white/20 active:scale-95 transition text-xs font-medium px-2.5 py-2 rounded-xl border border-white/15">
           <svg class="w-3.5 h-3.5 text-emerald-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/>
           </svg>
-          <span>Nạp file Excel mới</span>
+          <span id="uploadBtnText">Nạp file Excel mới</span>
           <input id="excelUpload" type="file" accept=".xlsx,.xls" class="hidden" />
         </label>
       </div>
@@ -95,9 +95,14 @@
       </div>
     </header>
 
+    <div id="cloudStatus" class="px-3 py-2 text-[11px] bg-amber-50 text-amber-800 border-b border-amber-200 flex items-center justify-between gap-2">
+      <span id="cloudStatusText">Đang kết nối kho lịch dùng chung…</span>
+      <button onclick="manualRefreshCloud()" class="shrink-0 font-semibold underline hover:opacity-80">Làm mới</button>
+    </div>
+
     <!-- STICKY TOP SEARCH & FILTER BAR -->
     <div class="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 px-3.5 py-2.5 shadow-sm">
-      <!-- Employee Search Box (Shown in Employee Mode) -->
+      <!-- Employee Search Box -->
       <div id="employeeSearchSection" class="relative">
         <div class="relative flex items-center">
           <svg class="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -123,24 +128,20 @@
         </div>
 
         <!-- Autocomplete Dropdown -->
-        <div id="autocompleteDropdown" class="hidden absolute left-0 right-0 mt-1.5 bg-white rounded-2xl shadow-2xl border border-slate-200 max-h-72 overflow-y-auto z-40 divide-y divide-slate-100">
-          <!-- Populated dynamically -->
-        </div>
+        <div id="autocompleteDropdown" class="hidden absolute left-0 right-0 mt-1.5 bg-white rounded-2xl shadow-2xl border border-slate-200 max-h-72 overflow-y-auto z-40 divide-y divide-slate-100"></div>
       </div>
 
-      <!-- Counter Filter Pills (Horizontal Scrollable) -->
-      <div id="counterPills" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar mt-2 pb-0.5">
-        <!-- Populated dynamically -->
-      </div>
+      <!-- Counter Filter Pills -->
+      <div id="counterPills" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar mt-2 pb-0.5"></div>
 
-      <!-- Quick Actions & Day Type Filter (Shown in Employee Mode) -->
+      <!-- Quick Actions & Day Type Filter -->
       <div id="employeeQuickControls" class="flex items-center justify-between gap-1.5 mt-2 pt-2 border-t border-slate-100">
         <button
           onclick="jumpToToday()"
           class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 active:scale-95 text-[11px] font-semibold border border-blue-200 transition"
         >
           <span>📍</span>
-          <span>Hôm nay (14/12)</span>
+          <span id="todayBtnLabel">Hôm nay</span>
         </button>
 
         <div class="flex items-center bg-slate-100 p-0.5 rounded-lg text-[11px] font-medium">
@@ -156,12 +157,9 @@
 
       <!-- ================= MODE 1: EMPLOYEE TIMELINE VIEW ================= -->
       <div id="employeeViewContainer">
-        <!-- Employee Summary Header Card -->
-        <section id="employeeSummaryCard" class="bg-white rounded-2xl p-3.5 shadow-sm border border-slate-200/80 mb-3">
-          <!-- Populated dynamically -->
-        </section>
+        <section id="employeeSummaryCard" class="bg-white rounded-2xl p-3.5 shadow-sm border border-slate-200/80 mb-3"></section>
 
-        <!-- Shift Legend Accordion / Compact Strip -->
+        <!-- Shift Legend Accordion -->
         <div class="bg-white rounded-xl px-3 py-2 border border-slate-200/70 mb-3">
           <button onclick="toggleLegend()" class="w-full flex items-center justify-between text-xs font-semibold text-slate-700">
             <span class="flex items-center gap-1.5">
@@ -172,9 +170,7 @@
             </span>
             <span id="legendChevron" class="text-slate-400 text-[11px]">Xem ▼</span>
           </button>
-          <div id="legendPanel" class="hidden mt-2.5 pt-2.5 border-t border-slate-100 grid grid-cols-2 gap-1.5 text-[11px]">
-            <!-- Populated dynamically -->
-          </div>
+          <div id="legendPanel" class="hidden mt-2.5 pt-2.5 border-t border-slate-100 grid grid-cols-2 gap-1.5 text-[11px]"></div>
         </div>
 
         <!-- Timeline Scale Header -->
@@ -190,29 +186,21 @@
           </div>
         </div>
 
-        <!-- 31-Day Vertical Timeline List -->
-        <div id="timelineList" class="bg-white rounded-b-2xl border border-slate-200 divide-y divide-slate-100 shadow-sm overflow-hidden">
-          <!-- Populated dynamically -->
-        </div>
+        <!-- Vertical Timeline List -->
+        <div id="timelineList" class="bg-white rounded-b-2xl border border-slate-200 divide-y divide-slate-100 shadow-sm overflow-hidden"></div>
       </div>
 
       <!-- ================= MODE 2: DAILY / COUNTER ROSTER VIEW ================= -->
       <div id="dailyViewContainer" class="hidden">
-        <!-- Horizontal Date Picker Strip (1 - 31) -->
         <div class="bg-white rounded-2xl p-3 border border-slate-200 shadow-sm mb-3">
           <div class="flex items-center justify-between mb-2">
-            <span class="text-xs font-bold text-slate-800">Chọn ngày trong tháng 12/2026</span>
-            <button onclick="selectDailyDate(14)" class="text-[11px] font-semibold text-blue-600 hover:underline">Về 14/12</button>
+            <span id="dailyPickerTitle" class="text-xs font-bold text-slate-800">Chọn ngày trong tháng</span>
+            <button id="dailyJumpTodayBtn" onclick="selectDailyDate(getEffectiveTodayDay())" class="text-[11px] font-semibold text-blue-600 hover:underline">Về hôm nay</button>
           </div>
-          <div id="dailyDateStrip" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-            <!-- Populated dynamically -->
-          </div>
+          <div id="dailyDateStrip" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1"></div>
         </div>
 
-        <!-- Daily Summary & Roster Cards -->
-        <div id="dailyRosterContent" class="space-y-3">
-          <!-- Populated dynamically -->
-        </div>
+        <div id="dailyRosterContent" class="space-y-3"></div>
       </div>
 
     </main>
@@ -220,30 +208,125 @@
     <!-- Footer Note -->
     <footer class="mt-6 px-4 text-center text-[11px] text-slate-400">
       <p>Dữ liệu chuẩn hóa từ Bảng phân ca BH-LN T2 - TASECO</p>
-      <p class="mt-0.5">Hỗ trợ tra cứu nhanh không dấu & xem trực quan trên điện thoại</p>
+      <p class="mt-0.5">Đồng bộ bản Excel mới nhất tự động cho toàn bộ người truy cập</p>
     </footer>
 
   </div>
 
   <script>
-    /**
-     * =========================================================================
-     * 1. EMBEDDED DATASET (BH-LN T2 - TASECO - Tháng 12/2026 - 75 Nhân viên)
-     * =========================================================================
-     */
-    let SCHEDULE_DATA = {"month":"12/2026","dept":"BH-LN T2 - TASECO","days":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31],"dows":["T3","T4","T5","T6","T7","CN","T2","T3","T4","T5","T6","T7","CN","T2","T3","T4","T5","T6","T7","CN","T2","T3","T4","T5","T6","T7","CN","T2","T3","T4","T5"],"employees":[{"q":"Quầy QBB","n":"Bùi Hải Anh","r":"TQ","s":["A4","B4","B4","","A6","B4","P","","A4","B4","","A6","A4","B4","","A4","A3","B4","","A4","A4","B4","","A4","B4","B4","","A6","B4","B4",""]},{"q":"Quầy QBB","n":"Nguyễn Thị Khánh Ly","r":"NV","s":["","A6","A4","A6","","A3","B4","B4","","A4","B4","B4","","A4","B4","B4","","A4","B4","B4","","A4","B4","B4","","A4","A6","B4","","A6","B4"]},{"q":"Quầy QBB","n":"Đinh Thị Thu Hiền 96","r":"NV","s":["B4","B3","ANHK/2","B4","B4","","A4","A4","B4","","A4","B3","B4","","A4","A6","B4","","A3","A3","B4","","A3","P","A4","B4","B4","","A4","","A4"]},{"q":"Quầy QBB","n":"Trần Thị Quyên 2006","r":"NV","s":["A3","A3","","A3","A3","A6","A3","","A6","","","A3","A6","A3","","A3","A3","A6","","A3","A3","","A3","A3","A6","","A3","A3","A3","","A3"]},{"q":"Quầy QBB","n":"Nguyễn Thị Nụ 05","r":"NV","s":["A3","B4","","A4","A3","A4","P","A3","B3","B4","B4","","A3","A6","B3","B3","","A3","A4","P","B4","B4","","A3","B4","","A3","B3","","A4",""]},{"q":"Quầy QBB","n":"Nguyễn Thị Linh 03","r":"NVM","s":["B3","","A3","B4","","A4","A3","B4","","A3","A3","B4","","A3","A3","","B4","B4","P","B4","B3","","A6","B3","B3","","A4","A3","B4","B4",""]},{"q":"Quầy QBB","n":"Tô Hồng Hạnh","r":"NVM","s":["","A3","B4","","A4","B4","B4","","A3","B3","B3","","A3","B4","B4","","A4","B3","B3","","A6","A3","B4","","A3","A3","","A4","B3","B3","B3"]},{"q":"Quầy QBB","n":"Trần Hữu Trung","r":"NVM","s":["B4","","A3","A3","B3","B3","","A3","A3","","A6","A4","B4","","A3","B4","","A3","B4","","A3","B3","A4","B4","","A3","B3","B4","","A3","B4"]},{"q":"Quầy QBB","n":"Nguyễn Thu Oanh","r":"NVM","s":["","A4","B3","B3","B4","","B3","B3","B4","","A3","A3","B3","B3","","A3","B3","","A3","B3","","B3","B3","","A3","B3","B4","","A3","A3","A3"]},{"q":"Quầy QBC","n":"Nông Như Hoa","r":"PQ","s":["B4","","A3","A3","A3","","A3","B4","B4","","A3","P","B3","B3","B4","","B4","B4","B4","","A3","B4","B4","","A3","A3","A3","","A3","A3",""]},{"q":"Quầy QBC","n":"Bùi Thị Phương","r":"NV","s":["A3","B4","","B3","B4","B4","","A3","A3","B4","","A3","A3","B4","","A3","A3","A3","","A3","B3","","A3","B3","B4","B4","","A3","B4","","A3"]},{"q":"Quầy QBC","n":"Ngô Thị Thúy Lương","r":"NV","s":["A3","A3","B4","","A3","A3","B4","","A6","A3","B4","B4","","A3","A3","B4","","A3","B3","B4","","A3","A6","A3","P","","B4","B4","","B4","B4"]},{"q":"Quầy QBC","n":"Ngô Ngọc Châm","r":"NV","s":["","A6","B3","B4","","A6","A6","B3","B3","","A3","A3","B4","","A3","A3","P","","A3","B3","B4","","A3","B4","","A3","A6","B3","","A3","A3"]},{"q":"Quầy QBC","n":"Nguyễn Hiền Trang","r":"NVM","s":["","A3","A3","A6","","A3","A3","A3","","A3","A6","B3","","A3","A6","B3","B3","","A3","","A3","B3","B3","","A3","B3","B3","","B3","B3","B3"]},{"q":"Quầy QBC","n":"Đỗ Thị Phương Uyên","r":"NVM","s":["B3","B3","","A3","B3","B3","B3","","A3","B3","B3","","A3","A6","B3","","A3","B3","","A3","A6","A3","","A3","B3","","A3","A3","A3","A6",""]},{"q":"Quầy QBD","n":"Nguyễn Thị Trâm","r":"PQ","s":["","A2","A2","A2","","A2","B3","B3","","A2","B3","B3","","B3","B3","B3","","A2","B3","B2","","A3","","A2","B3","B3","","A2","B3","B3","B3"]},{"q":"Quầy QBD","n":"Nguyễn Thị Tuyết Trinh","r":"NV","s":["B3","B3","","B3","B3","B3","","A2","B3","B3","","A2","B3","B3","","A2","B3","","A2","B3","B3","","A2","","A2","A2","B3","","A2","A2","A2"]},{"q":"Quầy QBD","n":"Nguyễn Thị Hương Dịu","r":"NV","s":["A2","A3","A3","","","A2","A2","A3","","A2","A3","A3","","A2","A3","A3","","A3","A3","A3","","A2","A2","A3","","A3","A2","A3","","A3",""]},{"q":"Quầy QBD","n":"Nguyễn Thị Vân Anh","r":"NV","s":["A3","B2","B3","","A3","","KL","KL","KL","A3","B2","","A3","B2","B2","","A3","B3","B3","","A3","B3","B3","","A3","","A3","B3","B2","","B3"]},{"q":"Quầy QBD","n":"Nguyễn Thị Chi","r":"NV","s":["B2","","A2","A2","A2","","A2","A2","A2","","A2","B3","B3","","A2","B3","B2","","A2","B3","B2","","B2","B3","","A2","B3","B2","","A2","A3"]},{"q":"Quầy QBD","n":"Trần Thị Thu Phương","r":"NVM","s":["B3","","B3","B3","B3","","A3","B3","B3","","A2","B2","B2","","A2","A2","A2","B3","","A2","B3","B3","","B3","A2","","A2","B3","B3","","A2"]},{"q":"Quầy QBD","n":"Trịnh Thị Ánh Tuyết","r":"NVM","s":["","A2","B2","","A2","B2","B3","","A2","B3","B3","","A2","A3","B3","","A2","A2","B2","","A2","A2","B3","","B2","B3","B2","","A2","B3","B2"]},{"q":"Quầy QBD","n":"Lê Thanh Hiền","r":"NVM","s":["A2","B3","","B2","B2","B3","","A2","A3","B2","","A2","A2","A2","","B2","B3","B2","","A2","A2","B2","","A2","B3","B2","","A2","A3","B2",""]},{"q":"Quầy QBF","n":"Trần Thanh Huệ","r":"NV","s":["A1","A1","A1","","A6","A6","A1","","A1","BH","BH","","A1","A1","","A1","A1","A1","A6","","A1","P","A1","A6","A6","A6","","A1","A1","A1",""]},{"q":"Quầy QBF","n":"Nguyễn Thu Huyền","r":"NV","s":["B3","","A1","A1","B3","","A1","A1","A6","B3","","A1","B3","B3","B3","","A6","B3","B3","B3","","A1","B3","","B2","P","A1","A1","B3","B3",""]},{"q":"Quầy QBF","n":"Ngô Hoàng Dung","r":"NV","s":["A1","B3","B3","B3","","B3","B3","B3","","A5","B3","","A1","A6","A6","B3","","A1","B3","","A1","A1","A6","B3","","B3","B3","B3","","A1","A1"]},{"q":"Quầy QBF","n":"Nguyễn Thị Gái","r":"NVM","s":["","A6","A6","B2","B3","","A6","A6","B3","","A6","B3","B3","","A1","A1","B3","B2","","A1","B2","B2","B2","","A1","A1","A1","","A1","A6","B3"]},{"q":"Quầy QBF","n":"Nguyễn Thu Trang 05","r":"NVM","s":["","A1","B3","B3","","A1","B2","B3","P","A1","A1","A6","","A1","A1","B2","B3","","A1","B3","B3","","A1","A1","B3","","B3","B3","","B3","B3"]},{"q":"Quầy QBF","n":"Hà Thu Phương","r":"NV","s":["B3","B3","","A6","A1","B3","","A1","B3","","A1","A1","A6","B3","","A6","A1","B3","","A6","A6","B3","","A1","A1","B3","","B2","B3","B3","B2"]},{"q":"Quầy QBF","n":"Nguyễn Lê Thùy Dương","r":"NVM","s":["A6","B2","","A1","A1","A1","B3","","A1","B3","B3","B3","","B2","B3","B3","","A6","A1","A1","B3","","B3","B3","B3","","A6","A6","A6","","A1"]},{"q":"Quầy QBG","n":"Trần Thị Thu Hường","r":"TQ","s":["A1","a3","B5","","B4","B5","","P","A3","B4","B4","","A1","B5","","A1","A3","b5","","B4","B5","","A3","B4","B2","","A1","B5","","A3","A1"]},{"q":"Quầy QBG","n":"Trần Thị Ly Na","r":"PQ","s":["B5","","A1","A3","A1","","A3","A1","B4","","A1","A1","","A1","B4","B5","","A1","B5","","A1","B5","B4","","A3","A1","","A1","B2","B4","B4"]},{"q":"Quầy QBG","n":"Nguyễn Thị Thái","r":"NV","s":["","b2","P","B2","","A1","B4","B5","","A1","B2","B5","b2","","A1","A3","B2","","A1","A1","","A1","A1","A3","","b2","B5","","A3","B2","B4"]},{"q":"Quầy QBG","n":"Nguyễn Thị Vân 2000","r":"NV","s":["","A1","A5","B5","","A3","A5","A3","B5","","B2","P","B2","B2","B5","","A1","A5","B4","B5","","A1","B2","B2","","A3","A3","B2","","A1","B5"]},{"q":"Quầy QBG","n":"Lê Lương Tuấn Anh","r":"NV","s":["A3","A5","B2","B2","P","B4","B5","","A1","A1","A5","","B2","B2","B4","","A3","B2","B4","","A5","B2","","a3","A1","b4","","A3","A5","A3",""]},{"q":"Quầy QBG","n":"Phan Thùy Dung","r":"NV","s":["B2","","A3","A6","B5","","A1","B2","B2","","A3","B2","B5","B4","","A3","b5","","A1","P","B2","B2","B5","","A3","A3","A6","B4","","a3","A3"]},{"q":"Quầy QBG","n":"Dư Ngọc Anh","r":"NV","s":["B2","B5","","A5","A5","B4","B5","","A5","A5","A6","A3","P","A3","B2","B2","B2","","A5","A1","B2","","A5","A3","B5","","A3","A5","B4","B5",""]},{"q":"Quầy QBG","n":"Nguyễn Phú Khương","r":"NV","s":["A3","B5","","A1","B2","B5","","A3","B2","B4","","A3","A3","B4","","A5","A1","b4","","B2","P","A1","A1","B5","","A1","B2","B2","","A6","A5"]},{"q":"Quầy QBG","n":"Bùi Văn Việt","r":"NV","s":["A1","B2","B4","","A3","A3","","A1","B2","B5","","B5","","A3","A3","B2","","A1","A3","B4","B5","","A6","B2","B2","P","A1","A3","B5","","A1"]},{"q":"Quầy QBG","n":"Đặng Xuân Hưởng","r":"NV","s":["A5","A3","B4","","A1","a1","B2","b2","","B2","B5","","A1","A3","B5","","A1","B2","B2","B5","","A5","A3","B5","","A5","A5","B4","","A1","B2"]},{"q":"Quầy QBG","n":"Nguyễn Thị Luyến","r":"NV","s":["B5","","A1","B2","b2","","A6","B2","","A3","A1","A1","b4","","A5","B2","B4","B5","","A3","a1","B2","","A5","A6","B5","","A1","A1","A5","B2"]},{"q":"Quầy QBG","n":"Chu Thúy Hương","r":"NV","s":["A3","B2","","A3","A3","B2","","A5","A3","A3","B5","","A1","b2","","A6","B5","B4","","A1","A1","","B2","P","A5","B2","B4","","A3","B2","B5"]},{"q":"Quầy QBG","n":"Nguyễn Thị Lệ","r":"NV","s":["B4","B4","","A1","B2","B2","","A3","A6","B4","","A5","B4","b5","","A1","A3","A3","P","A5","a3","A3","b4","","B5","b4","","A6","B2","B5",""]},{"q":"Quầy QBG","n":"Nguyễn Như Quỳnh","r":"NV","s":["B2","B4","b2","","A1","A5","A3","","a1","B2","B4","","A5","A5","A1","B5","","A3","b2","B2","","B5","","A1","P","A3","B4","B5","B4","","A3"]},{"q":"Quầy QBG","n":"Phạm Mỹ Duyên","r":"NVM","s":["A1","A3","B5","","A3","A3","B2","P","A1","B5","","A3","A3","A6","B2","","A5","B2","B5","","A3","A3","b2","","B2","B2","B5","","A1","B2",""]},{"q":"Quầy QBG","n":"Đặng Như Trang","r":"NVM","s":["","A1","A1","B4","B5","","A1","B4","B5","","A3","B2","B5","","A1","A3","B4","","a3","A3","B2","B4","","A1","A1","B5","","A1","A3","B4",""]},{"q":"Quầy QBG","n":"Nguyễn Thị Thanh Thảo","r":"NVM","s":["","A1","A3","B5","","B2","B4","B5","","A1","A3","B4","","A1","A3","B4","","A3","B2","B2","B4","","A1","B4","B4","","A3","A3","B5","","A1"]},{"q":"Quầy QBG","n":"Nguyễn Thị Thảo","r":"NVM","s":["","B2","B2","B4","","A1","B2","B4","","A3","B2","B4","","A1","B2","B4","","A1","A3","","A3","A3","b5","","A1","A1","B2","","A1","A1","B2"]},{"q":"Quầy QBG","n":"Dương Thanh Huyền","r":"NVM","s":["B4","","A3","A1","B4","","A1","A1","B4","","A1","A1","A3","","A3","A1","B2","","a1","A3","B4","B4","","A1","B4","","B2","B2","B2","","A3"]},{"q":"Quầy QBG","n":"Huỳnh Tuấn Đức","r":"NVM","s":["","A5","A5","A5","A5","","A5","A5","","A5","B1","","A3","B1","","A5","B2","","A3","B2","","A3","B2","","A5","B2","","A5","B2","","A3"]},{"q":"Quầy QBH","n":"Nguyễn Thị Thùy Linh","r":"TQ","s":["B3","","B3","C","","A3","A3","B3","C","","A3","A3","B5","B5","","A3","A3","B3","P","","A3","A3","C","","B4","B4","B5","","A3","A3","A3"]},{"q":"Quầy QBH","n":"Trần Thị Vân","r":"PQ","s":["A3","B5","","A5","A5","B3","B5","","A5","A5","B3","B5","","A5","A5","B3","B5","","A5","A3","B3","B5","","A5","A5","A5","","A5","B3","B5","B3"]},{"q":"Quầy QBH","n":"Trần Thị Lan Anh","r":"NV","s":["","A3","A5","B4","C","","A5","A5","B5","C","","A5","A5","B4","C","","A5","A3","B4","C","","A5","A3","B3","B5","","A5","B4","B4","B4","B4"]},{"q":"Quầy QBH","n":"Nguyễn Thị Thái","r":"NV","s":["","B2","P","B2","","A1","B4","B5","","A1","B2","B5","B2","","A1","A3","A6","B4","C","","A5","A6","B4","B4","C","","A3","A3","A5","A3","B3"]},{"q":"Quầy QBH","n":"Ngô Thị Phương Ánh","r":"NV","s":["C","","A3","A3","B4","C","","A3","A3","B4","B5","P","B4","B3","B4","C","","A5","A3","B3","B5","","A5","A3","A3","C","","A6","A6","B3",""]},{"q":"Quầy QBH","n":"Tạ Thi Minh Hường","r":"NV","s":["B5","C","","A3","A3","B4","C","","A5","B3","B4","C","","A5","A5","B4","C","","A6","A6","B4","B5","","A5","A5","A3","B4","","A3","A6","B3"]},{"q":"Quầy QBH","n":"Ngô Thị Thanh Hằng","r":"NV","s":["A6","B4","C","","A6","A5","A3","B4","B4","","A3","A5","A3","C","","A6","A3","B3","B5","","A5","A3","A3","A3","P","B3","B3","B5","","C",""]},{"q":"Quầy QBH","n":"Phạm Tiến Bình","r":"NV","s":["B5","","A6","A5","A3","B5","B5","","A3","A6","B3","C","","A6","A3","B3","B5","","A5","A5","C","","A5","B5","B5","","A5","A6","B3","B4","C"]},{"q":"Quầy QBH","n":"Trịnh Phương Diễm","r":"NV","s":["A3","A5","B5","","A5","A6","B3","C","","A3","A5","B3","C","","A6","A5","B3","C","","A3","A5","B3","C","","A5","B3","B4","B5","","A5","A6"]},{"q":"Quầy QBH","n":"Hà Phương Thảo","r":"NV","s":["A5","A3","A3","","A3","A5","B4","C","","A6","A5","A3","B5","","B3","B4","C","","A5","P","A3","B4","B3","C","","A6","B4","B3","B5","","A5"]},{"q":"Quầy QBH","n":"Trần Việt Hoàng 2005","r":"NV","s":["","A6","B4","B5","C","","A5","A6","B3","B5","","A3","A3","B4","C","","A5","A6","A3","B3","B5","","P","A3","A3","B3","B3","C","","A3","A3"]},{"q":"Quầy QBH","n":"Nguyễn Tiến Hùng","r":"NV","s":["A5","A5","B5","B5","","A3","A5","B4","C","","A6","B3","B4","C","","A5","B3","B5","","A6","A6","B3","B5","","A6","A3","A6","B4","C","","A3"]},{"q":"Quầy QBH","n":"Nguyễn Thị Mai Nga","r":"NV","s":["A5","B3","B3","C","","A5","A6","B3","B5","","A6","B4","P","A3","A3","B3","B4","B5","C","","A6","C","","A6","B3","B4","C","","A3","A5",""]},{"q":"Quầy QBH","n":"Nguyễn Việt Hoàng","r":"NV","s":["B3","B5","","A6","B4","B3","C","","A5","A3","C","","A6","A3","B5","","A3","B4","B3","B5","","A6","A6","B3","","A5","A3","A3","B3","C",""]},{"q":"Quầy QBH","n":"Nguyễn Ngọc Khánh","r":"NV","s":["C","","A5","A6","B3","C","","A3","A3","B3","C","","A5","A6","B3","B5","","A3","A3","B4","B3","","A3","A6","B3","B5","","B3","B5","","A5"]},{"q":"Quầy QBH","n":"Nguyễn Thanh Giang","r":"NVM","s":["A3","B4","C","","A5","A6","B3","B5","","A5","A5","B4","C","","A6","A6","B4","C","","A5","B4","B4","B5","","A3","A5","B5","B3","","A6","A6"]},{"q":"Quầy QBH","n":"Lê Huy Hoàng 2002","r":"NV","s":["","A5","A5","B3","B5","","A6","B4","B4","B5","","A5","A5","B5","","A5","B3","B3","","A3","A3","B3","B3","C","","A3","A6","A3","C","","B5"]},{"q":"Quầy QBH","n":"Cháp Thị Tâm","r":"NVM","s":["B4","C","","A3","A6","B4","B3","","A6","A5","A3","A6","","A3","B4","B5","","A5","A6","A5","B3","C","","A5","A6","B5","C","","B4","B5","B5"]},{"q":"Quầy QBH","n":"Nguyễn Phương Chang","r":"NVM","s":["","A3","B4","B4","B5","","A3","A5","B3","C","","A6","B3","B3","","A3","A6","A3","B4","C","","A3","B4","B5","","A6","A3","C","","A5","A5"]},{"q":"Quầy QBH","n":"Tạ Kim Ngân","r":"NVM","s":["","A6","A3","B3","B3","B5","","A6","B3","B4","B4","","A6","A5","B5","","A5","A5","B3","B5","","A5","A6","B3","C","","A5","A5","A5","B3","C"]},{"q":"Quầy QBH","n":"Hoàng Thị Thu Thìn","r":"NVM","s":["A6","","A6","A5","B3","B3","","A3","A6","B3","B5","","A3","B3","B3","C","","A6","B5","B4","C","","A5","B4","B4","C","","A5","A5","B3","B4"]},{"q":"Quầy QSB","n":"Nguyễn Thị Liên","r":"TQ","s":["B2","C","","A3","B2","C","","A3","B2","C","","A3","B2","C","","A3","B2","C","","A3","B2","","A3","A3","B2","C","","A3","B2","C",""]},{"q":"Quầy QSB","n":"Phạm Thị Thanh Mai","r":"NV","s":["A3","B2","C","","A3","B2","C","","A3","B2","C","","A3","B2","C","","A3","B2","C","","A3","A4","C","","A3","B2","C","","A3","B2",""]},{"q":"Quầy QSB","n":"Nguyễn Thị Trang","r":"NV","s":["","A3","B2","C","","A3","B2","C","","A3","B2","C","","A3","B2","C","","A3","B2","C","","B4","B2","C","","A3","B2","C","","A3","B4"]},{"q":"Quầy QSB","n":"Nguyễn Thị Mây","r":"NV","s":["C","","A3","B2","C","","A3","B2","C","","A3","B2","C","","A3","B2","C","","A3","B2","C","P","","B2","C","","A3","B2","C","","A4"]}]}
+    // =========================================================================
+    // 0. CẤU HÌNH SUPABASE CLOUD (Lưu & đồng bộ bản Excel cuối cho mọi người)
+    // =========================================================================
+    // Lưu ý: SUPABASE_URL phải là URL gốc của project (không kèm /rest/v1/)
+    const RAW_SUPABASE_URL = 'https://drnmiqrlzinvrlodwuap.supabase.co/rest/v1/';
+    const SUPABASE_URL = RAW_SUPABASE_URL.replace(/\/rest\/v1\/?$/, '');
+    const SUPABASE_ANON_KEY = 'sb_publishable_TV-7ByWrAkFIt7BrtEfhBA_nfn5rD-M';
+    const CLOUD_ROW_ID = 1;
+    const LOCAL_BACKUP_KEY = 'taseco_llv_last_cloud_cache_v1';
+
+    let supabaseClient = null;
+    let cloudReady = false;
+
+    function setCloudStatus(message, error = false) {
+      const box = document.getElementById('cloudStatus');
+      const text = document.getElementById('cloudStatusText');
+      if (!box || !text) return;
+      text.textContent = message;
+      box.className = `px-3 py-2 text-[11px] border-b flex items-center justify-between gap-2 ${
+        error ? 'bg-rose-50 text-rose-800 border-rose-200' : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+      }`;
+    }
+
+    function initCloudClient() {
+      if (!window.supabase || !SUPABASE_URL || !SUPABASE_ANON_KEY || SUPABASE_URL.includes('YOUR_') || SUPABASE_ANON_KEY.includes('YOUR_')) {
+        setCloudStatus('Chưa cấu hình kho dữ liệu chung Supabase.', true);
+        return false;
+      }
+      if (!supabaseClient) {
+        supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+      }
+      return true;
+    }
+
+    async function loadSharedSchedule(showFeedback = false) {
+      if (!initCloudClient()) return false;
+      try {
+        const { data, error } = await supabaseClient
+          .from('shared_schedule')
+          .select('schedule, updated_at')
+          .eq('id', CLOUD_ROW_ID)
+          .maybeSingle();
+
+        if (error) throw error;
+
+        if (data && data.schedule && Array.isArray(data.schedule.employees) && data.schedule.employees.length > 0) {
+          SCHEDULE_DATA = data.schedule;
+          try {
+            localStorage.setItem(LOCAL_BACKUP_KEY, JSON.stringify(data));
+          } catch (_) {}
+          cloudReady = true;
+          const stamp = data.updated_at ? new Date(data.updated_at).toLocaleString('vi-VN') : '';
+          setCloudStatus(`Bản mới nhất${stamp ? ' (' + stamp + ')' : ''} • ${SCHEDULE_DATA.employees.length} NV`);
+          if (showFeedback) showToast('Đã đồng bộ bản lịch mới nhất từ kho chung.');
+          return true;
+        } else {
+          cloudReady = true;
+          setCloudStatus('Kho chung chưa có bản upload mới. Đang hiển thị lịch mặc định.');
+          return false;
+        }
+      } catch (err) {
+        console.error('Lỗi tải lịch chung:', err);
+        setCloudStatus('Không kết nối được kho chung (đang dùng bản lưu gần nhất).', true);
+        if (showFeedback) showToast('Không thể kết nối kho chung. Kiểm tra mạng hoặc quyền RLS Supabase.', true);
+        return false;
+      }
+    }
+
+    async function saveSharedSchedule(schedule) {
+      if (!initCloudClient()) {
+        throw new Error('Chưa cấu hình Supabase.');
+      }
+      const nowIso = new Date().toISOString();
+      const payload = { id: CLOUD_ROW_ID, schedule, updated_at: nowIso };
+      const { error } = await supabaseClient
+        .from('shared_schedule')
+        .upsert(payload, { onConflict: 'id' });
+
+      if (error) throw error;
+
+      try {
+        localStorage.setItem(LOCAL_BACKUP_KEY, JSON.stringify(payload));
+      } catch (_) {}
+
+      cloudReady = true;
+      setCloudStatus(`Đã lưu bản cuối lên hệ thống • ${new Date(nowIso).toLocaleString('vi-VN')}`);
+    }
+
+    async function manualRefreshCloud() {
+      const updated = await loadSharedSchedule(true);
+      if (updated) {
+        state.selectedCounter = 'ALL';
+        state.selectedEmployeeIdx = 0;
+        state.selectedDailyDate = getEffectiveTodayDay();
+        refreshAllViews();
+      }
+    }
 
     /**
      * =========================================================================
-     * 2. SHIFT DEFINITIONS & METADATA
-     * Scale for 24h + overnight bar: 0.0h to 27.0h (100% width = 27 hours)
-     * 24.0h sits at 88.88% width; +03h spillover sits from 88.88% to 100%.
+     * 1. EMBEDDED FALLBACK DATASET (BH-LN T2 - TASECO - Tháng 12/2026 - 75 NV)
+     * =========================================================================
+     */
+    let SCHEDULE_DATA = {"month":"12/2026","dept":"BH-LN T2 - TASECO","days":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31],"dows":["T3","T4","T5","T6","T7","CN","T2","T3","T4","T5","T6","T7","CN","T2","T3","T4","T5","T6","T7","CN","T2","T3","T4","T5","T6","T7","CN","T2","T3","T4","T5"],"employees":[{"q":"Quầy QBB","n":"Bùi Hải Anh","r":"TQ","s":["A4","B4","B4","","A6","B4","P","","A4","B4","","A6","A4","B4","","A4","A3","B4","","A4","A4","B4","","A4","B4","B4","","A6","B4","B4",""]},{"q":"Quầy QBB","n":"Nguyễn Thị Khánh Ly","r":"NV","s":["","A6","A4","A6","","A3","B4","B4","","A4","B4","B4","","A4","B4","B4","","A4","B4","B4","","A4","B4","B4","","A4","A6","B4","","A6","B4"]},{"q":"Quầy QBB","n":"Đinh Thị Thu Hiền 96","r":"NV","s":["B4","B3","ANHK/2","B4","B4","","A4","A4","B4","","A4","B3","B4","","A4","A6","B4","","A3","A3","B4","","A3","P","A4","B4","B4","","A4","","A4"]},{"q":"Quầy QBB","n":"Trần Thị Quyên 2006","r":"NV","s":["A3","A3","","A3","A3","A6","A3","","A6","","","A3","A6","A3","","A3","A3","A6","","A3","A3","","A3","A3","A6","","A3","A3","A3","","A3"]},{"q":"Quầy QBB","n":"Nguyễn Thị Nụ 05","r":"NV","s":["A3","B4","","A4","A3","A4","P","A3","B3","B4","B4","","A3","A6","B3","B3","","A3","A4","P","B4","B4","","A3","B4","","A3","B3","","A4",""]},{"q":"Quầy QBB","n":"Nguyễn Thị Linh 03","r":"NVM","s":["B3","","A3","B4","","A4","A3","B4","","A3","A3","B4","","A3","A3","","B4","B4","P","B4","B3","","A6","B3","B3","","A4","A3","B4","B4",""]},{"q":"Quầy QBB","n":"Tô Hồng Hạnh","r":"NVM","s":["","A3","B4","","A4","B4","B4","","A3","B3","B3","","A3","B4","B4","","A4","B3","B3","","A6","A3","B4","","A3","A3","","A4","B3","B3","B3"]},{"q":"Quầy QBB","n":"Trần Hữu Trung","r":"NVM","s":["B4","","A3","A3","B3","B3","","A3","A3","","A6","A4","B4","","A3","B4","","A3","B4","","A3","A3","A4","B4","","A3","B3","B4","","A3","B4"]},{"q":"Quầy QBB","n":"Nguyễn Thu Oanh","r":"NVM","s":["","A4","B3","B3","B4","","B3","B3","B4","","A3","A3","B3","B3","","A3","B3","","A3","B3","","B3","B3","","A3","B3","B4","","A3","A3","A3"]},{"q":"Quầy QBC","n":"Nông Như Hoa","r":"PQ","s":["B4","","A3","A3","A3","","A3","B4","B4","","A3","P","B3","B3","B4","","B4","B4","B4","","A3","B4","B4","","A3","A3","A3","","A3","A3",""]},{"q":"Quầy QBC","n":"Bùi Thị Phương","r":"NV","s":["A3","B4","","B3","B4","B4","","A3","A3","B4","","A3","A3","B4","","A3","A3","A3","","A3","B3","","A3","B3","B4","B4","","A3","B4","","A3"]},{"q":"Quầy QBC","n":"Ngô Thị Thúy Lương","r":"NV","s":["A3","A3","B4","","A3","A3","B4","","A6","A3","B4","B4","","A3","A3","B4","","A3","B3","B4","","A3","A6","A3","P","","B4","B4","","B4","B4"]},{"q":"Quầy QBC","n":"Ngô Ngọc Châm","r":"NV","s":["","A6","B3","B4","","A6","A6","B3","B3","","A3","A3","B4","","A3","A3","P","","A3","B3","B4","","A3","B4","","A3","A6","B3","","A3","A3"]},{"q":"Quầy QBC","n":"Nguyễn Hiền Trang","r":"NVM","s":["","A3","A3","A6","","A3","A3","A3","","A3","A6","B3","","A3","A6","B3","B3","","A3","","A3","B3","B3","","A3","B3","B3","","B3","B3","B3"]},{"q":"Quầy QBC","n":"Đỗ Thị Phương Uyên","r":"NVM","s":["B3","B3","","A3","B3","B3","B3","","A3","B3","B3","","A3","A6","B3","","A3","B3","","A3","A6","A3","","A3","B3","","A3","A3","A3","A6",""]},{"q":"Quầy QBD","n":"Nguyễn Thị Trâm","r":"PQ","s":["","A2","A2","A2","","A2","B3","B3","","A2","B3","B3","","B3","B3","B3","","A2","B3","B2","","A3","","A2","B3","B3","","A2","B3","B3","B3"]},{"q":"Quầy QBD","n":"Nguyễn Thị Tuyết Trinh","r":"NV","s":["B3","B3","","B3","B3","B3","","A2","B3","B3","","A2","B3","B3","","A2","B3","","A2","B3","B3","","A2","","A2","A2","B3","","A2","A2","A2"]},{"q":"Quầy QBD","n":"Nguyễn Thị Hương Dịu","r":"NV","s":["A2","A3","A3","","","A2","A2","A3","","A2","A3","A3","","A2","A3","A3","","A3","A3","A3","","A2","A2","A3","","A3","A2","A3","","A3",""]},{"q":"Quầy QBD","n":"Nguyễn Thị Vân Anh","r":"NV","s":["A3","B2","B3","","A3","","KL","KL","KL","A3","B2","","A3","B2","B2","","A3","B3","B3","","A3","B3","B3","","A3","","A3","B3","B2","","B3"]},{"q":"Quầy QBD","n":"Nguyễn Thị Chi","r":"NV","s":["B2","","A2","A2","A2","","A2","A2","A2","","A2","B3","B3","","A2","B3","B2","","A2","B3","B2","","B2","B3","","A2","B3","B2","","A2","A3"]},{"q":"Quầy QBD","n":"Trần Thị Thu Phương","r":"NVM","s":["B3","","B3","B3","B3","","A3","B3","B3","","A2","B2","B2","","A2","A2","A2","B3","","A2","B3","B3","","B3","A2","","A2","B3","B3","","A2"]},{"q":"Quầy QBD","n":"Trịnh Thị Ánh Tuyết","r":"NVM","s":["","A2","B2","","A2","B2","B3","","A2","B3","B3","","A2","A3","B3","","A2","A2","B2","","A2","A2","B3","","B2","B3","B2","","A2","B3","B2"]},{"q":"Quầy QBD","n":"Lê Thanh Hiền","r":"NVM","s":["A2","B3","","B2","B2","B3","","A2","A3","B2","","A2","A2","A2","","B2","B3","B2","","A2","A2","B2","","A2","B3","B2","","A2","A3","B2",""]},{"q":"Quầy QBF","n":"Trần Thanh Huệ","r":"NV","s":["A1","A1","A1","","A6","A6","A1","","A1","BH","BH","","A1","A1","","A1","A1","A1","A6","","A1","P","A1","A6","A6","A6","","A1","A1","A1",""]},{"q":"Quầy QBF","n":"Nguyễn Thu Huyền","r":"NV","s":["B3","","A1","A1","B3","","A1","A1","A6","B3","","A1","B3","B3","B3","","A6","B3","B3","B3","","A1","B3","","B2","P","A1","A1","B3","B3",""]},{"q":"Quầy QBF","n":"Ngô Hoàng Dung","r":"NV","s":["A1","B3","B3","B3","","B3","B3","B3","","A5","B3","","A1","A6","A6","B3","","A1","B3","","A1","A1","A6","B3","","B3","B3","B3","","A1","A1"]},{"q":"Quầy QBF","n":"Nguyễn Thị Gái","r":"NVM","s":["","A6","A6","B2","B3","","A6","A6","B3","","A6","B3","B3","","A1","A1","B3","B2","","A1","B2","B2","B2","","A1","A1","A1","","A1","A6","B3"]},{"q":"Quầy QBF","n":"Nguyễn Thu Trang 05","r":"NVM","s":["","A1","B3","B3","","A1","B2","B3","P","A1","A1","A6","","A1","A1","B2","B3","","A1","B3","B3","","A1","A1","B3","","B3","B3","","B3","B3"]},{"q":"Quầy QBF","n":"Hà Thu Phương","r":"NV","s":["B3","B3","","A6","A1","B3","","A1","B3","","A1","A1","A6","B3","","A6","A1","B3","","A6","A6","B3","","A1","A1","B3","","B2","B3","B3","B2"]},{"q":"Quầy QBF","n":"Nguyễn Lê Thùy Dương","r":"NVM","s":["A6","B2","","A1","A1","A1","B3","","A1","B3","B3","B3","","B2","B3","B3","","A6","A1","A1","B3","","B3","B3","B3","","A6","A6","A6","","A1"]},{"q":"Quầy QBG","n":"Trần Thị Thu Hường","r":"TQ","s":["A1","a3","B5","","B4","B5","","P","A3","B4","B4","","A1","B5","","A1","A3","b5","","B4","B5","","A3","B4","B2","","A1","B5","","A3","A1"]},{"q":"Quầy QBG","n":"Trần Thị Ly Na","r":"PQ","s":["B5","","A1","A3","A1","","A3","A1","B4","","A1","A1","","A1","B4","B5","","A1","B5","","A1","B5","B4","","A3","A1","","A1","B2","B4","B4"]},{"q":"Quầy QBG","n":"Nguyễn Thị Thái","r":"NV","s":["","b2","P","B2","","A1","B4","B5","","A1","B2","B5","b2","","A1","A3","B2","","A1","A1","","A1","A1","A3","","b2","B5","","A3","B2","B4"]},{"q":"Quầy QBG","n":"Nguyễn Thị Vân 2000","r":"NV","s":["","A1","A5","B5","","A3","A5","A3","B5","","B2","P","B2","B2","B5","","A1","A5","B4","B5","","A1","B2","B2","","A3","A3","B2","","A1","B5"]},{"q":"Quầy QBG","n":"Lê Lương Tuấn Anh","r":"NV","s":["A3","A5","B2","B2","P","B4","B5","","A1","A1","A5","","B2","B2","B4","","A3","B2","B4","","A5","B2","","a3","A1","b4","","A3","A5","A3",""]},{"q":"Quầy QBG","n":"Phan Thùy Dung","r":"NV","s":["B2","","A3","A6","B5","","A1","B2","B2","","A3","B2","B5","B4","","A3","b5","","A1","P","B2","B2","B5","","A3","A3","A6","B4","","a3","A3"]},{"q":"Quầy QBG","n":"Dư Ngọc Anh","r":"NV","s":["B2","B5","","A5","A5","B4","B5","","A5","A5","A6","A3","P","A3","B2","B2","B2","","A5","A1","B2","","A5","A3","B5","","A3","A5","B4","B5",""]},{"q":"Quầy QBG","n":"Nguyễn Phú Khương","r":"NV","s":["A3","B5","","A1","B2","B5","","A3","B2","B4","","A3","A3","B4","","A5","A1","b4","","B2","P","A1","A1","B5","","A1","B2","B2","","A6","A5"]},{"q":"Quầy QBG","n":"Bùi Văn Việt","r":"NV","s":["A1","B2","B4","","A3","A3","","A1","B2","B5","","B5","","A3","A3","B2","","A1","A3","B4","B5","","A6","B2","B2","P","A1","A3","B5","","A1"]},{"q":"Quầy QBG","n":"Đặng Xuân Hưởng","r":"NV","s":["A5","A3","B4","","A1","a1","B2","b2","","B2","B5","","A1","A3","B5","","A1","B2","B2","B5","","A5","A3","B5","","A5","A5","B4","","A1","B2"]},{"q":"Quầy QBG","n":"Nguyễn Thị Luyến","r":"NV","s":["B5","","A1","B2","b2","","A6","B2","","A3","A1","A1","b4","","A5","B2","B4","B5","","A3","a1","B2","","A5","A6","B5","","A1","A1","A5","B2"]},{"q":"Quầy QBG","n":"Chu Thúy Hương","r":"NV","s":["A3","B2","","A3","A3","B2","","A5","A3","A3","B5","","A1","b2","","A6","B5","B4","","A1","A1","","B2","P","A5","B2","B4","","A3","B2","B5"]},{"q":"Quầy QBG","n":"Nguyễn Thị Lệ","r":"NV","s":["B4","B4","","A1","B2","B2","","A3","A6","B4","","A5","B4","b5","","A1","A3","A3","P","A5","a3","A3","b4","","B5","b4","","A6","B2","B5",""]},{"q":"Quầy QBG","n":"Nguyễn Như Quỳnh","r":"NV","s":["B2","B4","b2","","A1","A5","A3","","a1","B2","B4","","A5","A5","A1","B5","","A3","b2","B2","","B5","","A1","P","A3","B4","B5","B4","","A3"]},{"q":"Quầy QBG","n":"Phạm Mỹ Duyên","r":"NVM","s":["A1","A3","B5","","A3","A3","B2","P","A1","B5","","A3","A3","A6","B2","","A5","B2","B5","","A3","A3","b2","","B2","B2","B5","","A1","B2",""]},{"q":"Quầy QBG","n":"Đặng Như Trang","r":"NVM","s":["","A1","A1","B4","B5","","A1","B4","B5","","A3","B2","B5","","A1","A3","B4","","a3","A3","B2","B4","","A1","A1","B5","","A1","A3","B4",""]},{"q":"Quầy QBG","n":"Nguyễn Thị Thanh Thảo","r":"NVM","s":["","A1","A3","B5","","B2","B4","B5","","A1","A3","B4","","A1","A3","B4","","A3","B2","B2","B4","","A1","B4","B4","","A3","A3","B5","","A1"]},{"q":"Quầy QBG","n":"Nguyễn Thị Thảo","r":"NVM","s":["","B2","B2","B4","","A1","B2","B4","","A3","B2","B4","","A1","B2","B4","","A1","A3","","A3","A3","b5","","A1","A1","B2","","A1","A1","B2"]},{"q":"Quầy QBG","n":"Dương Thanh Huyền","r":"NVM","s":["B4","","A3","A1","B4","","A1","A1","B4","","A1","A1","A3","","A3","A1","B2","","a1","A3","B4","B4","","A1","B4","","B2","B2","B2","","A3"]},{"q":"Quầy QBG","n":"Huỳnh Tuấn Đức","r":"NVM","s":["","A5","A5","A5","A5","","A5","A5","","A5","B1","","A3","B1","","A5","B2","","A3","B2","","A3","B2","","A5","B2","","A5","B2","","A3"]},{"q":"Quầy QBH","n":"Nguyễn Thị Thùy Linh","r":"TQ","s":["B3","","B3","C","","A3","A3","B3","C","","A3","A3","B5","B5","","A3","A3","B3","P","","A3","A3","C","","B4","B4","B5","","A3","A3","A3"]},{"q":"Quầy QBH","n":"Trần Thị Vân","r":"PQ","s":["A3","B5","","A5","A5","B3","B5","","A5","A5","B3","B5","","A5","A5","B3","B5","","A5","A3","B3","B5","","A5","A5","A5","","A5","B3","B5","B3"]},{"q":"Quầy QBH","n":"Trần Thị Lan Anh","r":"NV","s":["","A3","A5","B4","C","","A5","A5","B5","C","","A5","A5","B4","C","","A5","A3","B4","C","","A5","A3","B3","B5","","A5","B4","B4","B4","B4"]},{"q":"Quầy QBH","n":"Nguyễn Thị Thái","r":"NV","s":["","B2","P","B2","","A1","B4","B5","","A1","B2","B5","B2","","A1","A3","A6","B4","C","","A5","A6","B4","B4","C","","A3","A3","A5","A3","B3"]},{"q":"Quầy QBH","n":"Ngô Thị Phương Ánh","r":"NV","s":["C","","A3","A3","B4","C","","A3","A3","B4","B5","P","B4","B3","B4","C","","A5","A3","B3","B5","","A5","A3","A3","C","","A6","A6","B3",""]},{"q":"Quầy QBH","n":"Tạ Thi Minh Hường","r":"NV","s":["B5","C","","A3","A3","B4","C","","A5","B3","B4","C","","A5","A5","B4","C","","A6","A6","B4","B5","","A5","A5","A3","B4","","A3","A6","B3"]},{"q":"Quầy QBH","n":"Ngô Thị Thanh Hằng","r":"NV","s":["A6","B4","C","","A6","A5","A3","B4","B4","","A3","A5","A3","C","","A6","A3","B3","B5","","A5","A3","A3","A3","P","B3","B3","B5","","C",""]},{"q":"Quầy QBH","n":"Phạm Tiến Bình","r":"NV","s":["B5","","A6","A5","A3","B5","B5","","A3","A6","B3","C","","A6","A3","B3","B5","","A5","A5","C","","A5","B5","B5","","A5","A6","B3","B4","C"]},{"q":"Quầy QBH","n":"Trịnh Phương Diễm","r":"NV","s":["A3","A5","B5","","A5","A6","B3","C","","A3","A5","B3","C","","A6","A5","B3","C","","A3","A5","B3","C","","A5","B3","B4","B5","","A5","A6"]},{"q":"Quầy QBH","n":"Hà Phương Thảo","r":"NV","s":["A5","A3","A3","","A3","A5","B4","C","","A6","A5","A3","B5","","B3","B4","C","","A5","P","A3","B4","B3","C","","A6","B4","B3","B5","","A5"]},{"q":"Quầy QBH","n":"Trần Việt Hoàng 2005","r":"NV","s":["","A6","B4","B5","C","","A5","A6","B3","B5","","A3","A3","B4","C","","A5","A6","A3","B3","B5","","P","A3","A3","B3","B3","C","","A3","A3"]},{"q":"Quầy QBH","n":"Nguyễn Tiến Hùng","r":"NV","s":["A5","A5","B5","B5","","A3","A5","B4","C","","A6","B3","B4","C","","A5","B3","B5","","A6","A6","B3","B5","","A6","A3","A6","B4","C","","A3"]},{"q":"Quầy QBH","n":"Nguyễn Thị Mai Nga","r":"NV","s":["A5","B3","B3","C","","A5","A6","B3","B5","","A6","B4","P","A3","A3","B3","B4","B5","C","","A6","C","","A6","B3","B4","C","","A3","A5",""]},{"q":"Quầy QBH","n":"Nguyễn Việt Hoàng","r":"NV","s":["B3","B5","","A6","B4","B3","C","","A5","A3","C","","A6","A3","B5","","A3","B4","B3","B5","","A6","A6","B3","","A5","A3","A3","B3","C",""]},{"q":"Quầy QBH","n":"Nguyễn Ngọc Khánh","r":"NV","s":["C","","A5","A6","B3","C","","A3","A3","B3","C","","A5","A6","B3","B5","","A3","A3","B4","B3","","A3","A6","B3","B5","","B3","B5","","A5"]},{"q":"Quầy QBH","n":"Nguyễn Thanh Giang","r":"NVM","s":["A3","B4","C","","A5","A6","B3","B5","","A5","A5","B4","C","","A6","A6","B4","C","","A5","B4","B4","B5","","A3","A5","B5","B3","","A6","A6"]},{"q":"Quầy QBH","n":"Lê Huy Hoàng 2002","r":"NV","s":["","A5","A5","B3","B5","","A6","B4","B4","B5","","A5","A5","B5","","A5","B3","B3","","A3","A3","B3","B3","C","","A3","A6","A3","C","","B5"]},{"q":"Quầy QBH","n":"Cháp Thị Tâm","r":"NVM","s":["B4","C","","A3","A6","B4","B3","","A6","A5","A3","A6","","A3","B4","B5","","A5","A6","A5","B3","C","","A5","A6","B5","C","","B4","B5","B5"]},{"q":"Quầy QBH","n":"Nguyễn Phương Chang","r":"NVM","s":["","A3","B4","B4","B5","","A3","A5","B3","C","","A6","B3","B3","","A3","A6","A3","B4","C","","A3","B4","B5","","A6","A3","C","","A5","A5"]},{"q":"Quầy QBH","n":"Tạ Kim Ngân","r":"NVM","s":["","A6","A3","B3","B3","B5","","A6","B3","B4","B4","","A6","A5","B5","","A5","A5","B3","B5","","A5","A6","B3","C","","A5","A5","A5","B3","C"]},{"q":"Quầy QBH","n":"Hoàng Thị Thu Thìn","r":"NVM","s":["A6","","A6","A5","B3","B3","","A3","A6","B3","B5","","A3","B3","B3","C","","A6","B5","B4","C","","A5","B4","B4","C","","A5","A5","B3","B4"]},{"q":"Quầy QSB","n":"Nguyễn Thị Liên","r":"TQ","s":["B2","C","","A3","B2","C","","A3","B2","C","","A3","B2","C","","A3","B2","C","","A3","B2","","A3","A3","B2","C","","A3","B2","C",""]},{"q":"Quầy QSB","n":"Phạm Thị Thanh Mai","r":"NV","s":["A3","B2","C","","A3","B2","C","","A3","B2","C","","A3","B2","C","","A3","B2","C","","A3","A4","C","","A3","B2","C","","A3","B2",""]},{"q":"Quầy QSB","n":"Nguyễn Thị Trang","r":"NV","s":["","A3","B2","C","","A3","B2","C","","A3","B2","C","","A3","B2","C","","A3","B2","C","","B4","B2","C","","A3","B2","C","","A3","B4"]},{"q":"Quầy QSB","n":"Nguyễn Thị Mây","r":"NV","s":["C","","A3","B2","C","","A3","B2","C","","A3","B2","C","","A3","B2","C","","A3","B2","C","P","","B2","C","","A3","B2","C","","A4"]}]}
+
+    /**
+     * =========================================================================
+     * 2. SHIFT DEFINITIONS & REAL-TIME DATE HELPERS
      * =========================================================================
      */
     const SCALE_MAX_HOURS = 27;
 
     const SHIFT_META = {
-      // Nhóm A (Ca sáng / hành chính / chiều sớm)
       A1: { group: 'A', label: 'A1', time: '05:00 - 15:00', start: 5.0, end: 15.0, overnight: false, badgeBg: 'bg-sky-100 text-sky-800 border-sky-200', barBg: 'bg-gradient-to-r from-sky-500 to-cyan-500 text-white' },
       A2: { group: 'A', label: 'A2', time: '05:30 - 15:30', start: 5.5, end: 15.5, overnight: false, badgeBg: 'bg-sky-100 text-sky-800 border-sky-200', barBg: 'bg-gradient-to-r from-sky-500 to-teal-500 text-white' },
       A3: { group: 'A', label: 'A3', time: '06:00 - 16:00', start: 6.0, end: 16.0, overnight: false, badgeBg: 'bg-emerald-100 text-emerald-800 border-emerald-200', barBg: 'bg-gradient-to-r from-emerald-500 to-teal-500 text-white' },
@@ -251,17 +334,14 @@
       A5: { group: 'A', label: 'A5', time: '08:30 - 17:00', start: 8.5, end: 17.0, overnight: false, badgeBg: 'bg-cyan-100 text-cyan-800 border-cyan-200', barBg: 'bg-gradient-to-r from-cyan-500 to-sky-600 text-white' },
       A6: { group: 'A', label: 'A6', time: '10:00 - 18:30', start: 10.0, end: 18.5, overnight: false, badgeBg: 'bg-blue-100 text-blue-800 border-blue-200', barBg: 'bg-gradient-to-r from-blue-500 to-sky-500 text-white' },
 
-      // Nhóm B (Ca chiều / tối / qua đêm)
       B1: { group: 'B', label: 'B1', time: '14:00 - 23:00', start: 14.0, end: 23.0, overnight: false, badgeBg: 'bg-amber-100 text-amber-800 border-amber-200', barBg: 'bg-gradient-to-r from-amber-500 to-orange-500 text-white' },
       B2: { group: 'B', label: 'B2', time: '15:00 - 00:30', start: 15.0, end: 24.5, overnight: true,  badgeBg: 'bg-amber-100 text-amber-900 border-amber-300', barBg: 'bg-gradient-to-r from-amber-500 to-orange-600 text-white' },
       B3: { group: 'B', label: 'B3', time: '15:30 - 01:00', start: 15.5, end: 25.0, overnight: true,  badgeBg: 'bg-orange-100 text-orange-800 border-orange-200', barBg: 'bg-gradient-to-r from-orange-500 to-amber-600 text-white' },
       B4: { group: 'B', label: 'B4', time: '17:00 - 02:30', start: 17.0, end: 26.5, overnight: true,  badgeBg: 'bg-orange-100 text-orange-900 border-orange-300', barBg: 'bg-gradient-to-r from-orange-500 to-red-500 text-white' },
       B5: { group: 'B', label: 'B5', time: '18:00 - 03:30', start: 18.0, end: 27.0, overnight: true,  badgeBg: 'bg-rose-100 text-rose-900 border-rose-200', barBg: 'bg-gradient-to-r from-orange-600 to-rose-600 text-white' },
 
-      // Nhóm C (Ca đêm)
       C:  { group: 'C', label: 'C',  time: '22:00 - 06:00', start: 22.0, end: 27.0, overnight: true,  badgeBg: 'bg-indigo-100 text-indigo-800 border-indigo-200', barBg: 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white' },
 
-      // Nghỉ / Đào tạo / Khác
       P:       { group: 'OFF', label: 'P',      time: 'Nghỉ phép',       isWork: false, badgeBg: 'bg-rose-50 text-rose-700 border-rose-200' },
       BH:      { group: 'OFF', label: 'BH',     time: 'Nghỉ bảo hiểm',   isWork: false, badgeBg: 'bg-purple-50 text-purple-700 border-purple-200' },
       KL:      { group: 'OFF', label: 'KL',     time: 'Nghỉ không lương',isWork: false, badgeBg: 'bg-slate-200 text-slate-700 border-slate-300' },
@@ -276,7 +356,62 @@
       NVM: { text: 'NV mới',      cls: 'bg-emerald-500/15 text-emerald-800 border-emerald-300' }
     };
 
-    const TODAY_DAY = 14; // Monday, Dec 14, 2026
+    // Lấy ngày/tháng/năm thực tế từ đồng hồ thiết bị
+    function getDeviceDateInfo() {
+      const now = new Date();
+      const dowNames = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+      const fullDowNames = ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'];
+      return {
+        day: now.getDate(),
+        month: now.getMonth() + 1,
+        year: now.getFullYear(),
+        dowShort: dowNames[now.getDay()],
+        dowFull: fullDowNames[now.getDay()]
+      };
+    }
+
+    // Trích xuất tháng hiển thị từ SCHEDULE_DATA.month (VD: "12/2026" -> "12", hoặc tên file "LLV T01.2027" -> "01")
+    function getScheduleMonthDisplay() {
+      const mStr = String(SCHEDULE_DATA.month || '').trim();
+      const matchMMYYYY = mStr.match(/(?:^|\D)(0?[1-9]|1[0-2])\s*[\/\-\.]\s*(20\d{2})/);
+      if (matchMMYYYY) {
+        return {
+          mm: String(matchMMYYYY[1]).padStart(2, '0'),
+          yyyy: matchMMYYYY[2]
+        };
+      }
+      const matchT = mStr.match(/(?:thang|t)\s*(0?[1-9]|1[0-2])(?:\D|$)/i);
+      const dev = getDeviceDateInfo();
+      if (matchT) {
+        return {
+          mm: String(matchT[1]).padStart(2, '0'),
+          yyyy: String(dev.year)
+        };
+      }
+      return {
+        mm: String(dev.month).padStart(2, '0'),
+        yyyy: String(dev.year)
+      };
+    }
+
+    function getEffectiveTodayDay() {
+      const dev = getDeviceDateInfo();
+      if (SCHEDULE_DATA.days.includes(dev.day)) return dev.day;
+      return SCHEDULE_DATA.days[0] || 1;
+    }
+
+    function syncRealTimeDateUI() {
+      const dev = getDeviceDateInfo();
+      const dd = String(dev.day).padStart(2, '0');
+      const mm = String(dev.month).padStart(2, '0');
+      const btnLabel = document.getElementById('todayBtnLabel');
+      const dailyTitle = document.getElementById('dailyPickerTitle');
+      const dailyJumpBtn = document.getElementById('dailyJumpTodayBtn');
+
+      if (btnLabel) btnLabel.textContent = `Hôm nay (${dd}/${mm})`;
+      if (dailyTitle) dailyTitle.textContent = `Chọn ngày (${SCHEDULE_DATA.month})`;
+      if (dailyJumpBtn) dailyJumpBtn.textContent = `Về hôm nay (${dd}/${mm})`;
+    }
 
     /**
      * =========================================================================
@@ -284,12 +419,12 @@
      * =========================================================================
      */
     let state = {
-      viewMode: 'employee',      // 'employee' | 'daily'
-      selectedCounter: 'ALL',    // 'ALL' | 'Quầy QBB' ...
-      selectedEmployeeIdx: 0,    // Default: Bùi Hải Anh
-      dayFilter: 'all',          // 'all' | 'work' | 'off'
+      viewMode: 'employee',
+      selectedCounter: 'ALL',
+      selectedEmployeeIdx: 0,
+      dayFilter: 'all',
       searchQuery: '',
-      selectedDailyDate: TODAY_DAY,
+      selectedDailyDate: new Date().getDate(),
       legendOpen: false
     };
 
@@ -298,7 +433,6 @@
      * 4. UTILITY FUNCTIONS
      * =========================================================================
      */
-    // Remove Vietnamese diacritics & normalize Unicode NFC/NFD for reliable search
     function removeVietnameseTones(str) {
       if (!str) return '';
       return str
@@ -310,7 +444,6 @@
         .trim();
     }
 
-    // Normalize raw shift code (handles lowercase like a3, b2, b4, b5)
     function getShiftInfo(rawCode) {
       const cleaned = (rawCode || '').toString().trim();
       if (!cleaned) return SHIFT_META.OFF;
@@ -318,7 +451,6 @@
       if (SHIFT_META[upper]) {
         return { ...SHIFT_META[upper], isWork: SHIFT_META[upper].isWork !== false };
       }
-      // Fallback for unknown codes
       return {
         group: 'SPECIAL',
         label: cleaned,
@@ -341,7 +473,7 @@
       }`;
       banner.classList.remove('hidden');
       clearTimeout(window._toastTimer);
-      window._toastTimer = setTimeout(hideToast, 3500);
+      window._toastTimer = setTimeout(hideToast, 3600);
     }
 
     function hideToast() {
@@ -461,26 +593,21 @@
       const emp = SCHEDULE_DATA.employees[state.selectedEmployeeIdx] || SCHEDULE_DATA.employees[0];
       if (!emp) return;
 
-      // Calculate monthly stats
+      const todayNum = getEffectiveTodayDay();
+      const { mm } = getScheduleMonthDisplay();
+
       let countA = 0, countB = 0, countC = 0, countSpecialWork = 0, countOff = 0;
       emp.s.forEach(raw => {
         const info = getShiftInfo(raw);
-        if (!info.isWork) {
-          countOff++;
-        } else if (info.group === 'A') {
-          countA++;
-        } else if (info.group === 'B') {
-          countB++;
-        } else if (info.group === 'C') {
-          countC++;
-        } else {
-          countSpecialWork++;
-        }
+        if (!info.isWork) countOff++;
+        else if (info.group === 'A') countA++;
+        else if (info.group === 'B') countB++;
+        else if (info.group === 'C') countC++;
+        else countSpecialWork++;
       });
       const totalWork = countA + countB + countC + countSpecialWork;
       const roleInfo = ROLE_LABELS[emp.r] || { text: emp.r, cls: 'bg-slate-100 text-slate-700 border-slate-200' };
 
-      // Render Summary Card
       const summaryCard = document.getElementById('employeeSummaryCard');
       summaryCard.innerHTML = `
         <div class="flex items-start justify-between gap-2">
@@ -493,7 +620,7 @@
             </div>
             <p class="text-xs font-medium text-slate-500 mt-1 flex items-center gap-1.5">
               <span class="inline-block px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">${emp.q}</span>
-              <span>• Tháng ${SCHEDULE_DATA.month}</span>
+              <span>• ${SCHEDULE_DATA.month}</span>
             </p>
           </div>
           <button
@@ -504,7 +631,6 @@
           </button>
         </div>
 
-        <!-- 5 Summary Counters -->
         <div class="grid grid-cols-5 gap-1.5 mt-3 pt-3 border-t border-slate-100 text-center">
           <div class="bg-emerald-50/80 border border-emerald-200/70 rounded-xl py-1.5 px-1">
             <div class="text-[10px] font-semibold text-emerald-700">Ca Sáng (A)</div>
@@ -529,33 +655,28 @@
         </div>
       `;
 
-      // Render 31-day Timeline Rows
       const timelineList = document.getElementById('timelineList');
       const rowsHtml = SCHEDULE_DATA.days.map((dayNum, idx) => {
         const dow = SCHEDULE_DATA.dows[idx] || '';
         const rawCode = emp.s[idx] || '';
         const shift = getShiftInfo(rawCode);
 
-        // Apply day filter ('all', 'work', 'off')
         if (state.dayFilter === 'work' && !shift.isWork) return '';
         if (state.dayFilter === 'off' && shift.isWork) return '';
 
-        const isToday = dayNum === TODAY_DAY;
+        const isToday = dayNum === todayNum;
         const isWeekend = dow === 'T7' || dow === 'CN';
         const dayStr = String(dayNum).padStart(2, '0');
 
-        // Calculate bar left & width percentage on 0h..27h scale
         let timelineBarHtml = '';
         if (shift.isWork && typeof shift.start === 'number') {
           const leftPct = Math.max(0, (shift.start / SCALE_MAX_HOURS) * 100);
           const widthPct = Math.min(100 - leftPct, ((shift.end - shift.start) / SCALE_MAX_HOURS) * 100);
-          const midnightPct = (24 / SCALE_MAX_HOURS) * 100; // 88.88%
+          const midnightPct = (24 / SCALE_MAX_HOURS) * 100;
 
           timelineBarHtml = `
             <div class="relative h-6 w-full bg-slate-100/90 rounded-lg timeline-track overflow-hidden border border-slate-200/60">
-              <!-- Midnight 24:00 vertical dashed marker -->
               <div class="absolute top-0 bottom-0 border-l border-dashed border-slate-400/70 z-10" style="left: ${midnightPct}%"></div>
-              <!-- Shift Duration Bar -->
               <div
                 class="absolute top-0.5 bottom-0.5 rounded-md shadow-sm flex items-center px-1.5 text-[10px] font-bold tracking-tight whitespace-nowrap overflow-hidden ${shift.barBg}"
                 style="left: ${leftPct}%; width: ${widthPct}%;"
@@ -584,7 +705,6 @@
                   : 'bg-white'
             }"
           >
-            <!-- Left Date + Day of Week Column -->
             <div class="w-[50px] shrink-0 text-center py-1 rounded-xl ${
               isToday
                 ? 'bg-blue-600 text-white shadow-sm'
@@ -592,13 +712,12 @@
                   ? 'bg-rose-50 text-rose-700 border border-rose-100'
                   : 'bg-slate-100 text-slate-700'
             }">
-              <div class="text-xs font-extrabold leading-none">${dayStr}/12</div>
+              <div class="text-xs font-extrabold leading-none">${dayStr}/${mm}</div>
               <div class="text-[10px] font-semibold mt-0.5 ${isToday ? 'text-blue-100' : isWeekend ? 'text-rose-500' : 'text-slate-500'}">
                 ${isToday ? 'HÔM NAY' : dow}
               </div>
             </div>
 
-            <!-- Right Shift Info + 24h Visual Bar -->
             <div class="flex-1 min-w-0">
               <div class="flex items-center justify-between gap-1 mb-1">
                 <div class="flex items-center gap-1.5 min-w-0">
@@ -630,11 +749,17 @@
      * =========================================================================
      */
     function renderDailyView() {
+      const todayNum = getEffectiveTodayDay();
+      if (!SCHEDULE_DATA.days.includes(state.selectedDailyDate)) {
+        state.selectedDailyDate = todayNum;
+      }
+      const { mm, yyyy } = getScheduleMonthDisplay();
+
       const strip = document.getElementById('dailyDateStrip');
       strip.innerHTML = SCHEDULE_DATA.days.map((d, idx) => {
         const dow = SCHEDULE_DATA.dows[idx] || '';
         const isSelected = d === state.selectedDailyDate;
-        const isToday = d === TODAY_DAY;
+        const isToday = d === todayNum;
         const isWeekend = dow === 'T7' || dow === 'CN';
         return `
           <button
@@ -660,15 +785,13 @@
       const dow = SCHEDULE_DATA.dows[dayIdx] || '';
       const rosterContainer = document.getElementById('dailyRosterContent');
 
-      // Filter employees by selected counter
       const relevantEmps = SCHEDULE_DATA.employees.filter(emp =>
         state.selectedCounter === 'ALL' || emp.q === state.selectedCounter
       );
 
-      // Group by Counter
       const groupedByCounter = {};
       let workingTotal = 0;
-      relevantEmps.forEach((emp, i) => {
+      relevantEmps.forEach(emp => {
         const globalIdx = SCHEDULE_DATA.employees.indexOf(emp);
         const shift = getShiftInfo(emp.s[dayIdx]);
         if (shift.isWork) workingTotal++;
@@ -681,8 +804,8 @@
           <div>
             <div class="text-[11px] text-blue-300 font-semibold uppercase">Nhân sự trực ngày</div>
             <div class="text-base font-extrabold mt-0.5">
-              Ngày ${String(state.selectedDailyDate).padStart(2, '0')}/12/2026 (${dow})
-              ${state.selectedDailyDate === TODAY_DAY ? '<span class="ml-1.5 text-[10px] bg-blue-600 px-2 py-0.5 rounded-full">Hôm nay</span>' : ''}
+              Ngày ${String(state.selectedDailyDate).padStart(2, '0')}/${mm}/${yyyy} (${dow})
+              ${state.selectedDailyDate === todayNum ? '<span class="ml-1.5 text-[10px] bg-blue-600 px-2 py-0.5 rounded-full">Hôm nay</span>' : ''}
             </div>
           </div>
           <div class="text-right">
@@ -693,7 +816,6 @@
       `;
 
       const counterCards = Object.entries(groupedByCounter).map(([counterName, list]) => {
-        // Sort working employees first by shift start time, then off employees
         list.sort((a, b) => {
           if (a.shift.isWork !== b.shift.isWork) return a.shift.isWork ? -1 : 1;
           return (a.shift.start || 99) - (b.shift.start || 99);
@@ -740,6 +862,18 @@
       rosterContainer.innerHTML = headerBanner + counterCards;
     }
 
+    function refreshAllViews() {
+      document.getElementById('monthTitle').textContent = `Lịch: ${SCHEDULE_DATA.month}`;
+      syncRealTimeDateUI();
+      renderCounterPills();
+      renderAutocompleteDropdown();
+      if (state.viewMode === 'employee') {
+        renderEmployeeSummaryAndTimeline();
+      } else {
+        renderDailyView();
+      }
+    }
+
     /**
      * =========================================================================
      * 7. INTERACTION HANDLERS
@@ -781,7 +915,6 @@
       state.selectedCounter = counter;
       renderCounterPills();
       if (state.viewMode === 'employee') {
-        // If current employee is not in selected counter, auto-select first employee of that counter
         if (counter !== 'ALL') {
           const currentEmp = SCHEDULE_DATA.employees[state.selectedEmployeeIdx];
           if (!currentEmp || currentEmp.q !== counter) {
@@ -846,12 +979,14 @@
       if (state.dayFilter !== 'all') {
         setDayFilter('all');
       }
-      const row = document.getElementById(`day-row-${TODAY_DAY}`);
+      const todayNum = getEffectiveTodayDay();
+      const dev = getDeviceDateInfo();
+      const row = document.getElementById(`day-row-${todayNum}`);
       if (row) {
         row.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        showToast('Đã cuộn tới hôm nay: Thứ 2, 14/12/2026');
+        showToast(`Đã cuộn tới hôm nay: ${dev.dowFull}, ${String(dev.day).padStart(2, '0')}/${String(dev.month).padStart(2, '0')}/${dev.year}`);
       } else {
-        showToast('Không tìm thấy ngày 14 trong bảng hiện tại', true);
+        showToast(`Không tìm thấy ngày ${todayNum} trong bảng hiện tại`, true);
       }
     }
 
@@ -875,29 +1010,32 @@
 
     /**
      * =========================================================================
-     * 8. EXCEL (.XLSX) UPLOAD & PARSER FOR NEXT MONTH'S SCHEDULE
+     * 8. EXCEL (.XLSX) UPLOAD & PARSER -> LƯU BẢN CUỐI LÊN SUPABASE CLOUD
      * =========================================================================
      */
     function setupExcelUploader() {
       const fileInput = document.getElementById('excelUpload');
+      const uploadBtnText = document.getElementById('uploadBtnText');
+
       fileInput.addEventListener('change', function (e) {
         const file = e.target.files[0];
         if (!file) return;
 
+        uploadBtnText.textContent = 'Đang nạp & lưu...';
+        fileInput.disabled = true;
+
         const reader = new FileReader();
-        reader.onload = function (evt) {
+        reader.onload = async function (evt) {
           try {
             const data = new Uint8Array(evt.target.result);
             const workbook = XLSX.read(data, { type: 'array' });
 
-            // Prefer sheet named "Lịch làm việc" or fallback to first sheet
             const targetSheetName =
               workbook.SheetNames.find(name => removeVietnameseTones(name).includes('lich lam viec')) ||
               workbook.SheetNames[0];
             const sheet = workbook.Sheets[targetSheetName];
             const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
 
-            // Locate header row containing day numbers 1, 2, 3...
             let headerRowIdx = -1;
             let dayStartCol = -1;
             for (let r = 0; r < Math.min(rows.length, 20); r++) {
@@ -917,7 +1055,6 @@
               return;
             }
 
-            // Extract days & days of week
             const days = [];
             const dows = [];
             const headerRow = rows[headerRowIdx];
@@ -932,7 +1069,6 @@
               }
             }
 
-            // Extract employees & counters
             const parsedEmployees = [];
             let currentCounter = 'Chung';
             for (let r = headerRowIdx + 2; r < rows.length; r++) {
@@ -940,14 +1076,12 @@
               const col1 = String(row[1] || '').trim();
               const col2 = String(row[2] || '').trim();
 
-              // Counter section header (e.g. "Quầy QBB")
               if (removeVietnameseTones(col1).startsWith('quay ') && !col2) {
                 currentCounter = col1;
                 continue;
               }
 
-              // Employee row (has Name in col 1 and Role in col 2, or numeric STT in col 0)
-              if (col1 && (['TQ', 'PQ', 'NV', 'NVM'].includes(col2.toUpperCase()) || !isNaN(Number(row[0])) && Number(row[0]) > 0)) {
+              if (col1 && (['TQ', 'PQ', 'NV', 'NVM'].includes(col2.toUpperCase()) || (!isNaN(Number(row[0])) && Number(row[0]) > 0))) {
                 const shifts = [];
                 for (let i = 0; i < days.length; i++) {
                   shifts.push(String(row[dayStartCol + i] || '').trim());
@@ -966,8 +1100,7 @@
               return;
             }
 
-            // Update global dataset
-            SCHEDULE_DATA = {
+            const nextSchedule = {
               month: file.name.replace(/\.[^/.]+$/, ''),
               dept: 'BH-LN T2 - TASECO',
               days,
@@ -975,21 +1108,31 @@
               employees: parsedEmployees
             };
 
+            try {
+              await saveSharedSchedule(nextSchedule);
+            } catch (saveErr) {
+              console.error('Lỗi lưu lịch lên Supabase:', saveErr);
+              showToast('Đọc được Excel nhưng KHÔNG lưu được lên kho chung. Kiểm tra bảng/RLS Supabase.', true);
+              return;
+            }
+
+            SCHEDULE_DATA = nextSchedule;
             state.selectedCounter = 'ALL';
             state.selectedEmployeeIdx = 0;
+            state.selectedDailyDate = getEffectiveTodayDay();
             state.searchQuery = '';
             document.getElementById('searchInput').value = '';
-            document.getElementById('monthTitle').textContent = `Lịch: ${SCHEDULE_DATA.month}`;
+            document.getElementById('clearSearchBtn').classList.add('hidden');
 
-            renderCounterPills();
-            renderAutocompleteDropdown();
-            renderEmployeeSummaryAndTimeline();
-            showToast(`Đã nạp thành công ${parsedEmployees.length} nhân viên từ file mới!`);
+            refreshAllViews();
+            showToast(`Đã lưu bản mới (${parsedEmployees.length} NV). Mọi người mở link sau sẽ thấy bản này!`);
           } catch (err) {
             console.error(err);
             showToast('Lỗi đọc file Excel. Vui lòng kiểm tra định dạng .xlsx.', true);
           } finally {
             fileInput.value = '';
+            fileInput.disabled = false;
+            uploadBtnText.textContent = 'Nạp file Excel mới';
           }
         };
         reader.readAsArrayBuffer(file);
@@ -998,29 +1141,47 @@
 
     /**
      * =========================================================================
-     * 9. INITIALIZATION & EVENT LISTENERS
+     * 9. INITIALIZATION & REAL-TIME SYNC
      * =========================================================================
      */
-    window.addEventListener('DOMContentLoaded', () => {
+    window.addEventListener('DOMContentLoaded', async () => {
       const searchInput = document.getElementById('searchInput');
       const dropdown = document.getElementById('autocompleteDropdown');
       const clearBtn = document.getElementById('clearSearchBtn');
 
-      // Initial render
-      renderCounterPills();
+      // 1. Nạp nhanh cache cục bộ (nếu có) để tránh nhấp nháy dữ liệu cũ khi đang tải cloud
+      try {
+        const cachedRaw = localStorage.getItem(LOCAL_BACKUP_KEY);
+        if (cachedRaw) {
+          const cached = JSON.parse(cachedRaw);
+          if (cached && cached.schedule && Array.isArray(cached.schedule.employees)) {
+            SCHEDULE_DATA = cached.schedule;
+          }
+        }
+      } catch (_) {}
+
+      // 2. Kéo bản Excel cuối cùng từ Supabase Cloud
+      await loadSharedSchedule(false);
+
+      // 3. Đồng bộ ngày thực tế của thiết bị & vẽ giao diện
+      state.selectedDailyDate = getEffectiveTodayDay();
       renderLegendPanel();
-      renderAutocompleteDropdown();
-      renderEmployeeSummaryAndTimeline();
+      refreshAllViews();
       setupExcelUploader();
+
+      // 4. Khi người dùng quay lại tab / mở lại app trên điện thoại -> tự kiểm tra bản mới & cập nhật ngày thực
+      document.addEventListener('visibilitychange', async () => {
+        if (document.visibilityState === 'visible') {
+          syncRealTimeDateUI();
+          await loadSharedSchedule(false);
+          refreshAllViews();
+        }
+      });
 
       // Search input events
       searchInput.addEventListener('input', (e) => {
         state.searchQuery = e.target.value;
-        if (state.searchQuery.length > 0) {
-          clearBtn.classList.remove('hidden');
-        } else {
-          clearBtn.classList.add('hidden');
-        }
+        clearBtn.classList.toggle('hidden', state.searchQuery.length === 0);
         renderAutocompleteDropdown();
         dropdown.classList.remove('hidden');
       });
@@ -1030,7 +1191,6 @@
         dropdown.classList.remove('hidden');
       });
 
-      // Close dropdown when tapping outside
       document.addEventListener('click', (e) => {
         const searchSec = document.getElementById('employeeSearchSection');
         if (searchSec && !searchSec.contains(e.target)) {
@@ -1040,4 +1200,9 @@
     });
   </script>
 </body>
-</html>
+</html>'''
+
+with open('index.html', 'w', encoding='utf-8') as f:
+    f.write(html_content)
+
+print("Saved index.html successfully, bytes:", len(html_content.encode('utf-8')))
