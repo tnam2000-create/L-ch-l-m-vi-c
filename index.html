@@ -12,8 +12,6 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <!-- SheetJS for uploading new Excel schedules -->
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
-  <!-- Supabase: lưu lịch dùng chung trên đám mây -->
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <style>
     body {
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
@@ -96,8 +94,6 @@
         </button>
       </div>
     </header>
-
-    <div id="cloudStatus" class="px-3 py-2 text-[11px] bg-amber-50 text-amber-800 border-b border-amber-200">Đang kết nối kho lịch dùng chung…</div>
 
     <!-- STICKY TOP SEARCH & FILTER BAR -->
     <div class="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 px-3.5 py-2.5 shadow-sm">
@@ -230,59 +226,6 @@
   </div>
 
   <script>
-    // THIẾT LẬP SUPABASE: điền Project URL và anon/public key sau khi tạo dự án.
-    // KHÔNG BAO GIỜ đặt service_role key ở đây.
-    const SUPABASE_URL = 'https://drnmiqrlzinvrlodwuap.supabase.co/rest/v1/';
-    const SUPABASE_ANON_KEY = 'sb_publishable_TV-7ByWrAkFIt7BrtEfhBA_nfn5rD-M';
-    const CLOUD_ROW_ID = 1;
-    let supabaseClient = null;
-    let cloudReady = false;
-
-    function setCloudStatus(message, error = false) {
-      const el = document.getElementById('cloudStatus');
-      if (!el) return;
-      el.textContent = message;
-      el.className = `px-3 py-2 text-[11px] border-b ${error ? 'bg-rose-50 text-rose-800 border-rose-200' : 'bg-emerald-50 text-emerald-800 border-emerald-200'}`;
-    }
-
-    function initCloudClient() {
-      if (!window.supabase || SUPABASE_URL.includes('YOUR_') || SUPABASE_ANON_KEY.includes('YOUR_')) {
-        setCloudStatus('Chưa cấu hình kho dữ liệu chung. Hãy hoàn tất thiết lập Supabase theo README.', true);
-        return false;
-      }
-      supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-      return true;
-    }
-
-    async function loadSharedSchedule() {
-      if (!initCloudClient()) return;
-      try {
-        const { data, error } = await supabaseClient.from('shared_schedule').select('schedule, updated_at').eq('id', CLOUD_ROW_ID).maybeSingle();
-        if (error) throw error;
-        if (data && data.schedule && Array.isArray(data.schedule.employees)) {
-          SCHEDULE_DATA = data.schedule;
-          cloudReady = true;
-          const stamp = data.updated_at ? new Date(data.updated_at).toLocaleString('vi-VN') : '';
-          setCloudStatus(`Đã tải lịch dùng chung${stamp ? ' · cập nhật ' + stamp : ''}. Mọi người đang xem cùng một dữ liệu.`);
-        } else {
-          cloudReady = true;
-          setCloudStatus('Kho dùng chung đang trống. Hãy nạp Excel để tạo lịch đầu tiên.');
-        }
-      } catch (err) {
-        console.error('Lỗi tải lịch chung:', err);
-        setCloudStatus('Không tải được lịch chung. Kiểm tra cấu hình Supabase và quyền truy cập (RLS).', true);
-      }
-    }
-
-    async function saveSharedSchedule(schedule) {
-      if (!supabaseClient) throw new Error('Chưa cấu hình Supabase. Hãy hoàn tất cấu hình trước khi lưu lịch chung.');
-      const payload = { id: CLOUD_ROW_ID, schedule, updated_at: new Date().toISOString() };
-      const { error } = await supabaseClient.from('shared_schedule').upsert(payload, { onConflict: 'id' });
-      if (error) throw error;
-      cloudReady = true;
-      setCloudStatus(`Đã lưu lịch chung thành công · ${new Date().toLocaleString('vi-VN')}. Tất cả người mở website sẽ thấy lịch này.`);
-    }
-
     /**
      * =========================================================================
      * 1. EMBEDDED DATASET (BH-LN T2 - TASECO - Tháng 12/2026 - 75 Nhân viên)
@@ -937,12 +880,12 @@
      */
     function setupExcelUploader() {
       const fileInput = document.getElementById('excelUpload');
-      fileInput.addEventListener('change', async function (e) {
+      fileInput.addEventListener('change', function (e) {
         const file = e.target.files[0];
         if (!file) return;
 
         const reader = new FileReader();
-        reader.onload = async function (evt) {
+        reader.onload = function (evt) {
           try {
             const data = new Uint8Array(evt.target.result);
             const workbook = XLSX.read(data, { type: 'array' });
@@ -1023,22 +966,14 @@
               return;
             }
 
-            // Tạo bộ dữ liệu mới và lưu lên kho chung trước khi thông báo thành công.
-            const nextSchedule = {
+            // Update global dataset
+            SCHEDULE_DATA = {
               month: file.name.replace(/\.[^/.]+$/, ''),
               dept: 'BH-LN T2 - TASECO',
               days,
               dows,
               employees: parsedEmployees
             };
-            try {
-              await saveSharedSchedule(nextSchedule);
-            } catch (saveErr) {
-              console.error('Lỗi lưu lịch lên Supabase:', saveErr);
-              showToast('Đọc được Excel nhưng KHÔNG lưu được lịch chung. Kiểm tra cấu hình/kết nối rồi thử lại.', true);
-              return;
-            }
-            SCHEDULE_DATA = nextSchedule;
 
             state.selectedCounter = 'ALL';
             state.selectedEmployeeIdx = 0;
@@ -1066,16 +1001,12 @@
      * 9. INITIALIZATION & EVENT LISTENERS
      * =========================================================================
      */
-    window.addEventListener('DOMContentLoaded', async () => {
+    window.addEventListener('DOMContentLoaded', () => {
       const searchInput = document.getElementById('searchInput');
       const dropdown = document.getElementById('autocompleteDropdown');
       const clearBtn = document.getElementById('clearSearchBtn');
 
-      // Tải lịch chung trước khi vẽ giao diện; nếu kho trống/lỗi thì dùng dữ liệu mẫu nhúng sẵn.
-      await loadSharedSchedule();
-
       // Initial render
-      document.getElementById('monthTitle').textContent = `Lịch: ${SCHEDULE_DATA.month}`;
       renderCounterPills();
       renderLegendPanel();
       renderAutocompleteDropdown();
